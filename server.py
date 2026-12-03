@@ -1,26 +1,59 @@
 from flask import Flask, request, jsonify
-from flask_cors import CORS
 import pronotepy
 import os
+import json
 from datetime import datetime, timedelta
 
 app = Flask(__name__)
-CORS(app)
+
+@app.after_request
+def after_request(response):
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Methods'] = 'POST, GET, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+    response.headers['Access-Control-Max-Age'] = '3600'
+    return response
 
 @app.route('/api/pronote', methods=['POST', 'OPTIONS'])
 def pronote():
+    if request.method == 'OPTIONS':
+        return '', 200
+    
     try:
         d = request.json or {}
         url = d.get('url', '').strip()
         username = d.get('username', '').strip()
         password = d.get('password', '')
+        token = d.get('token', '') or d.get('cookies', '')
+        loginState = d.get('loginState', '')
 
-        if not url or not username or not password:
-            return jsonify({'error': 'Paramètres manquants'}), 400
+        # ✅ FIX 3 : Parser loginState pour extraire nextTimeToken
+        if token and loginState:
+            try:
+                ls = json.loads(loginState)
+                nextTimeToken = ls.get('navigator', {}).get('nextTimeToken', '')
+                username_from_ls = ls.get('navigator', {}).get('username', '') or username
+                
+                if not nextTimeToken:
+                    return jsonify({'error': 'nextTimeToken manquant dans loginState'}), 400
+                
+                # Utiliser token_login avec le nextTimeToken
+                client = pronotepy.Client.token_login(
+                    url, username=username_from_ls, token=nextTimeToken
+                )
+            except json.JSONDecodeError:
+                return jsonify({'error': 'loginState JSON invalide'}), 400
+        elif token:
+            # Fallback : utiliser le token directement (cookies)
+            client = pronotepy.Client.token_login(
+                url, username=username or 'eleve', token=token
+            )
+        else:
+            # Mode manuel (backup)
+            if not url or not username or not password:
+                return jsonify({'error': 'Paramètres manquants'}), 400
+            client = pronotepy.Client(url, username=username, password=password)
 
-        client = pronotepy.Client(url, username=username, password=password)
-
-        # 1. PÉRIODES (trimestres ou semestres)
         periodes = []
         try:
             for p in client.periods:
@@ -59,7 +92,6 @@ def pronote():
         except Exception as e:
             print('periodes error:', e)
 
-        # 2. DEVOIRS (toute l'année)
         devoirs = []
         try:
             start = datetime(datetime.today().year, 9, 1).date()
@@ -74,7 +106,6 @@ def pronote():
         except Exception as e:
             print('devoirs error:', e)
 
-        # 3. EMPLOI DU TEMPS (toute l'année)
         edt = []
         try:
             start = datetime(datetime.today().year, 9, 1)
@@ -97,7 +128,6 @@ def pronote():
         except Exception as e:
             print('edt error:', e)
 
-        # 4. CAHIER DE TEXTES
         cahier = []
         try:
             start = datetime(datetime.today().year, 9, 1)
@@ -112,7 +142,6 @@ def pronote():
         except Exception as e:
             print('cahier error:', e)
 
-        # 5. ABSENCES
         absences = []
         try:
             for a in client.absences():
@@ -125,7 +154,6 @@ def pronote():
         except Exception as e:
             print('absences error:', e)
 
-        # 6. PUNITIONS
         punitions = []
         try:
             for p in client.punishments():
@@ -138,7 +166,6 @@ def pronote():
         except Exception as e:
             print('punitions error:', e)
 
-        # 7. MENUS CANTINE
         menus = []
         try:
             start = datetime(datetime.today().year, 9, 1).date()
@@ -152,7 +179,6 @@ def pronote():
         except Exception as e:
             print('menus error:', e)
 
-        # 8. ACTUALITÉS
         actualites = []
         try:
             for n in client.news():
